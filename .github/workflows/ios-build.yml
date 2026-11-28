@@ -192,14 +192,28 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
 
       - name: Verify the App Clip is in the archive (and under 15 MB)
+        # The clip ships embedded in the parent app bundle as a .app
+        # bundle (AppClips/HugbugClip.app) — NOT a ".appclip" file. The
+        # old check looked for "HugbugClip.appclip", so iOS run #10
+        # (Nov 28, 2026) failed here even though the archive succeeded
+        # and the clip was embedded and validated; the upload never ran.
+        # Presence/bundle-ID pattern copied 1:1 from the green Rewards
+        # and Main workflows; the 15 MB size check below is HugBug's own.
         # App Clips must be 15 MB or smaller. Fail fast here instead of
         # finding out from App Store Connect after the upload.
         run: |
-          CLIP="$GITHUB_WORKSPACE/build/HugbugStressReliefGames.xcarchive/Products/Applications/HugbugStressReliefGames.app/AppClips/HugbugClip.appclip"
-          if [ ! -d "$CLIP" ]; then
-            echo "::error::App Clip missing from the archive at $CLIP — the HugbugClip target did not build/embed. Check the archive log for the HugbugClip target."
+          CLIP="$GITHUB_WORKSPACE/build/HugbugStressReliefGames.xcarchive/Products/Applications/HugbugStressReliefGames.app/AppClips/HugbugClip.app"
+          CLIP_PLIST="$CLIP/Info.plist"
+          if [ ! -f "$CLIP_PLIST" ]; then
+            echo "::error::HugbugClip.app is missing from the archive (expected under HugbugStressReliefGames.app/AppClips/). The Embed App Clips phase did not run."
             exit 1
           fi
+          CLIP_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$CLIP_PLIST")"
+          if [ "$CLIP_ID" != "com.beatrackfaminc.hugbug.HugBug" ]; then
+            echo "::error::Archived clip bundle ID is $CLIP_ID, expected com.beatrackfaminc.hugbug.HugBug."
+            exit 1
+          fi
+          echo "Archive contains App Clip: HugbugClip.app ($CLIP_ID)"
           SIZE_KB=$(du -sk "$CLIP" | cut -f1)
           echo "App Clip size: ${SIZE_KB} KB"
           if [ "$SIZE_KB" -gt 15360 ]; then
