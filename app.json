@@ -10,7 +10,7 @@
       ],
       "package": "com.beatrackfaminc.hugbug",
       "permissions": [],
-      "versionCode": 1002,
+      "versionCode": 2000,
       "googleServicesFile": "./google-services.json"
     },
     "extra": {
@@ -20,7 +20,7 @@
     },
     "icon": "./assets/icon.png",
     "ios": {
-      "buildNumber": "1002",
+      "buildNumber": "2000",
       "bundleIdentifier": "com.beatrackfaminc.hugbug",
       "deploymentTarget": "16.4",
       "entitlements": {
@@ -101,7 +101,7 @@
     "scheme": "hugbug",
     "slug": "hugbug-games",
     "userInterfaceStyle": "dark",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png"
