@@ -1042,5 +1042,277 @@ using CallbackId = std::uint64_t;
             'the build-time copy script phase is missing after ' \
             'adding it — re-check the Mac patch in macos/Podfile.'
     end
+
+    # Extend the textinput header guarantee to every other
+    # framework that can anchor the same lookup. Mac run #8
+    # (head 5f2216a) proved the React-FabricComponents coverage
+    # above works — pod install clean, the corrected script
+    # phase ran clean, all six headers were copied into
+    # React-FabricComponents.framework, and there were no
+    # PropValueProcessor or AnimationBackend errors — and the
+    # archive still died, 23m28s in, on the SAME include, this
+    # time compiling React-FabricComponents' OWN
+    # TextInputShadowNode.cpp (TextInputShadowNode.h ->
+    # iostextinput/primitives.h:10 ->
+    # <react/renderer/components/textinput/basePrimitives.h>).
+    # The clang note changed address: "did not find header
+    # 'renderer/components/textinput/basePrimitives.h' in
+    # framework 'react' (loaded from
+    # '.../Build/Products/Release/React-Core')" — the nested
+    # include was resolved against the React-Core product, not
+    # React-FabricComponents. Run #4's note had already named
+    # React-Core.framework for the same include (from
+    # react-native-safe-area-context's TU), so this is the
+    # second distinct anchor observed, not a fluke.
+    #
+    # The mechanism, as far as the logs and the fork's podspecs
+    # establish it: for these renderer targets the nested
+    # <react/...> include is resolved ONLY as a framework
+    # lookup, confined to ONE built framework product — the
+    # plain header search paths are never consulted for it
+    # (the ReactCommon-root append and the Pods/Headers/Public
+    # symlink both exist in every one of these runs and have
+    # never satisfied this include for a renderer target; run
+    # #5's React-Fabric failure is what proved the append does
+    # not reach these targets' effective settings). The anchor
+    # is a framework whose built Headers tree contains a
+    # top-level directory matching the include's first
+    # component: React-FabricComponents qualifies through
+    # Headers/react/ (its header_mappings_dir "./" preserves
+    # the ReactCommon-relative react/renderer/... tree), and
+    # React-Core qualifies through Headers/React/ — its
+    # podspec sets header_dir "React", so its public headers
+    # live under a directory named React, which matches the
+    # lowercase 'react' prefix on the runner's case-insensitive
+    # filesystem. React-Core sits in React-FabricComponents'
+    # dependency reach (plain s.dependency plus the fork's
+    # add_rncore_dependency machinery), which is how its
+    # product is on the failing target's framework search
+    # paths at all. Which qualifying framework a given TU
+    # anchors on varies (React-FabricComponents for the
+    # React-RCTFabric consumer in run #6, React-Core for the
+    # renderer targets' own compiles in runs #4/#8), so
+    # covering one framework per run is a losing game: the
+    # guarantee has to hold in EVERY framework that can anchor.
+    #
+    # The sweep — every pod target in this install whose built
+    # Headers tree contains a top-level react/ or React/
+    # directory, from the fork's podspecs:
+    #   react/ tree (header_mappings_dir rooted at ReactCommon,
+    #   or a ReactCommon-rooted spec with mappings "./"):
+    #   React-Fabric, ReactCommon, React-FabricImage,
+    #   React-Mapbuffer, React-graphics, React-utils,
+    #   React-debug, React-featureflags, React-runtimescheduler,
+    #   React-rendererdebug, React-rendererconsistency,
+    #   React-renderercss, React-performancetimeline,
+    #   React-performancecdpmetrics.
+    #   React/ tree (header_dir "React"): React-Core,
+    #   React-RCTRuntime.
+    # Deliberately excluded, because their Headers have no
+    # react/ or React/ top-level tree and so cannot match the
+    # prefix: React-RCTFBReactNativeSpec (FBReactNativeSpec/),
+    # React-jsinspector* (jsinspector-modern/), the
+    # react/nativemodule and react/runtime pods (their mappings
+    # root one level down, at ReactCommon/react, so their
+    # Headers start at nativemodule/ resp. runtime/),
+    # React-ImageManager (mappings "./" rooted at its own
+    # platform/ios directory), React-runtimeexecutor
+    # (runtimeexecutor/), React-cxxreact (cxxreact/), and the
+    # non-renderer pods (React-jsi, React-logger, Yoga, ...).
+    # React-RCTFabric is excluded on a different ground: a
+    # target's own product is not in its own search path while
+    # its sources compile — run #6's RCTFabric TU anchored on
+    # its dependency React-FabricComponents, not on itself.
+    #
+    # Treatment per target, mirroring the block above:
+    #   1. The same "Copy react/renderer/components/textinput
+    #      Public Headers" phase (CocoaPods' name, dst_path and
+    #      products-directory spec, placed just before Sources)
+    #      carrying the six headers' existing file references.
+    #   2. A build-time script phase that copies the six
+    #      headers into the built product under BOTH layouts —
+    #      Headers/react/renderer/components/textinput/ (the
+    #      renderer pods' anchor shape) and
+    #      Headers/React/renderer/components/textinput/ (the
+    #      React-Core shape, where the matched React directory
+    #      itself consumes the include's first component) — so
+    #      the bytes are present whichever way a TU's lookup
+    #      reaches this framework. The script resolves the
+    #      product's Headers root from the target's own build
+    #      settings (with the Versions/A and Headers fallbacks,
+    #      and a guard that only accepts a
+    #      PUBLIC_HEADERS_FOLDER_PATH that actually ends at a
+    #      framework's Headers directory — React-RCTRuntime's
+    #      ends in ".../Headers/React" and must fall through to
+    #      the product-name candidates), verifies each header
+    #      at the source before copying and at the destination
+    #      after, and fails the build loudly if the product
+    #      cannot be located.
+    # A listed target that is absent from this install is
+    # skipped with a log line — a framework that is not built
+    # cannot anchor a lookup — and a listed target that is not
+    # a framework product is skipped the same way; a present
+    # framework target whose phases fail verification raises
+    # here, at pod install. React-FabricComponents itself is
+    # NOT in the list: the bespoke block above already covers
+    # it and stays untouched. Scoped to this macOS Podfile's
+    # post_install only; iOS is untouched.
+    textinput_anchor_target_names = %w[
+      React-Core
+      React-RCTRuntime
+      React-Fabric
+      ReactCommon
+      React-FabricImage
+      React-Mapbuffer
+      React-graphics
+      React-utils
+      React-debug
+      React-featureflags
+      React-runtimescheduler
+      React-rendererdebug
+      React-rendererconsistency
+      React-renderercss
+      React-performancetimeline
+      React-performancecdpmetrics
+    ]
+
+    textinput_anchor_target_names.each do |anchor_target_name|
+      anchor_target = installer.pods_project.targets.find do |t|
+        t.name == anchor_target_name
+      end
+      if anchor_target.nil?
+        puts "Hugbug Mac patch: textinput anchor target " \
+             "#{anchor_target_name} is not part of this " \
+             'install; skipping (a framework that is not ' \
+             'built cannot be a header resolution target).'
+        next
+      end
+      unless anchor_target.product_type ==
+             'com.apple.product-type.framework'
+        puts "Hugbug Mac patch: textinput anchor target " \
+             "#{anchor_target_name} is not a framework " \
+             'product; skipping.'
+        next
+      end
+
+      # Layer 1: complete the per-directory copy phase, same
+      # shape as the React-FabricComponents block above.
+      anchor_copy_phase =
+        anchor_target.copy_files_build_phases.find do |bp|
+          bp.name == textinput_copy_phase_name
+        end
+      if anchor_copy_phase.nil?
+        anchor_copy_phase =
+          anchor_target.new_copy_files_build_phase(
+            textinput_copy_phase_name)
+        anchor_sources_index =
+          anchor_target.build_phases.index do |bp|
+            bp.is_a?(Xcodeproj::Project::Object::PBXSourcesBuildPhase)
+          end
+        if !anchor_sources_index.nil? && anchor_sources_index > 0
+          anchor_target.build_phases.move(
+            anchor_copy_phase, anchor_sources_index - 1)
+        end
+      end
+      anchor_copy_phase.symbol_dst_subfolder_spec =
+        :products_directory
+      anchor_copy_phase.dst_path = textinput_copy_dst
+
+      textinput_header_names.each do |header_name|
+        header_path = File.join(textinput_source_dir, header_name)
+        header_ref = installer.pods_project.files.find do |file|
+          file.real_path.cleanpath.to_s ==
+            Pathname.new(header_path).cleanpath.to_s
+        end
+        if header_ref.nil?
+          raise "Textinput header completion for " \
+                "#{anchor_target_name}: no file reference in " \
+                "the Pods project for #{header_path} — " \
+                're-check the Mac patch in macos/Podfile.'
+        end
+
+        anchor_copy_phase.add_file_reference(header_ref, true)
+        unless anchor_copy_phase.files.any? do |build_file|
+                 build_file.file_ref == header_ref
+               end
+          raise "Textinput header completion for " \
+                "#{anchor_target_name}: #{header_name} is " \
+                "not in the \"#{textinput_copy_phase_name}\" " \
+                'phase after adding it — re-check the Mac ' \
+                'patch in macos/Podfile.'
+        end
+      end
+
+      # Layer 2: build-time copy into the built framework
+      # product, under both anchor layouts.
+      anchor_script_phase_name =
+        "Hugbug Mac: complete #{anchor_target_name} textinput headers"
+      unless anchor_target.shell_script_build_phases.any? do |bp|
+               bp.name == anchor_script_phase_name
+             end
+        anchor_script_phase =
+          anchor_target.new_shell_script_build_phase(
+            anchor_script_phase_name)
+        anchor_script_phase.shell_script = <<~SH
+          set -e
+          SRC_DIR="#{textinput_source_dir}"
+          HEADERS="#{textinput_header_names.join(' ')}"
+          for header in $HEADERS; do
+            if [ ! -f "$SRC_DIR/$header" ]; then
+              echo "error: Hugbug Mac patch (#{anchor_target_name}): expected textinput source header $SRC_DIR/$header is missing" >&2
+              exit 1
+            fi
+          done
+          DEST_ROOT=""
+          CANDIDATE1="$TARGET_BUILD_DIR/$PUBLIC_HEADERS_FOLDER_PATH"
+          case "$CANDIDATE1" in
+            *.framework/Headers|*.framework/Versions/*/Headers)
+              if [ -d "$CANDIDATE1" ]; then
+                DEST_ROOT="$CANDIDATE1"
+              fi
+              ;;
+          esac
+          if [ -z "$DEST_ROOT" ] && [ -d "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A/Headers" ]; then
+            DEST_ROOT="$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A/Headers"
+          fi
+          if [ -z "$DEST_ROOT" ] && [ -d "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Headers" ]; then
+            DEST_ROOT="$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Headers"
+          fi
+          if [ -z "$DEST_ROOT" ]; then
+            if [ -d "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A" ]; then
+              DEST_ROOT="$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A/Headers"
+              mkdir -p "$DEST_ROOT"
+            else
+              echo "error: Hugbug Mac patch (#{anchor_target_name}): cannot locate the built framework's Headers directory under $TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" >&2
+              exit 1
+            fi
+          fi
+          for layout in react React; do
+            DEST="$DEST_ROOT/$layout/renderer/components/textinput"
+            mkdir -p "$DEST"
+            for header in $HEADERS; do
+              cp -f "$SRC_DIR/$header" "$DEST/$header"
+              test -f "$DEST/$header"
+            done
+          done
+        SH
+        anchor_sources_index =
+          anchor_target.build_phases.index do |bp|
+            bp.is_a?(Xcodeproj::Project::Object::PBXSourcesBuildPhase)
+          end
+        unless anchor_sources_index.nil?
+          anchor_target.build_phases.move(
+            anchor_script_phase, anchor_sources_index)
+        end
+      end
+      unless anchor_target.shell_script_build_phases.any? do |bp|
+               bp.name == anchor_script_phase_name
+             end
+        raise "Textinput header completion for " \
+              "#{anchor_target_name}: the build-time copy " \
+              'script phase is missing after adding it — ' \
+              're-check the Mac patch in macos/Podfile.'
+      end
+    end
   end
 end
