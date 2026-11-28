@@ -883,6 +883,22 @@ using CallbackId = std::uint64_t;
     #      are in the .framework before any consumer compiles
     #      and before archive staging wraps the product,
     #      whatever the generated phases did.
+    # Run #7 correction (Layer 2 only; Layer 1 worked exactly
+    # as designed — the log shows its copy phase landing all
+    # six headers in the framework, and the run had ZERO
+    # compiler errors): the script's SRC_DIR appended a
+    # second "ReactCommon" segment, but for this pod
+    # $PODS_TARGET_SRCROOT already IS the ReactCommon
+    # directory — React-FabricComponents.podspec lives in
+    # ReactCommon/ and its own header search paths are spelled
+    # "$(PODS_TARGET_SRCROOT)/react/renderer/...". The
+    # doubled path matched nothing, the bare *.h glob stayed
+    # literal, and cp failed the phase 24 minutes in. The
+    # script now uses "$PODS_TARGET_SRCROOT/react/renderer/
+    # components/textinput" and names the six headers
+    # explicitly, verifying each exists at the source before
+    # copying and each landed at the destination after —
+    # still fail-loud, on the right path.
     # The 26b0af1 Public-headers symlink stays: it demonstrably
     # carried run #6 past run #5's failure point for the
     # targets that resolve through the sandbox. Both layers
@@ -976,7 +992,14 @@ using CallbackId = std::uint64_t;
           textinput_script_phase_name)
       textinput_script_phase.shell_script = <<~'SH'
         set -e
-        SRC_DIR="$PODS_TARGET_SRCROOT/ReactCommon/react/renderer/components/textinput"
+        SRC_DIR="$PODS_TARGET_SRCROOT/react/renderer/components/textinput"
+        HEADERS="BaseTextInputProps.h BaseTextInputShadowNode.h TextInputEventEmitter.h TextInputState.h baseConversions.h basePrimitives.h"
+        for header in $HEADERS; do
+          if [ ! -f "$SRC_DIR/$header" ]; then
+            echo "error: Hugbug Mac patch: expected textinput source header $SRC_DIR/$header is missing" >&2
+            exit 1
+          fi
+        done
         DEST_ROOT=""
         for candidate in \
           "$TARGET_BUILD_DIR/$PUBLIC_HEADERS_FOLDER_PATH" \
@@ -998,8 +1021,10 @@ using CallbackId = std::uint64_t;
         fi
         DEST="$DEST_ROOT/react/renderer/components/textinput"
         mkdir -p "$DEST"
-        cp -f "$SRC_DIR"/*.h "$DEST/"
-        test -f "$DEST/basePrimitives.h"
+        for header in $HEADERS; do
+          cp -f "$SRC_DIR/$header" "$DEST/$header"
+          test -f "$DEST/$header"
+        done
       SH
       sources_phase_index =
         fabric_components_target.build_phases.index do |bp|
