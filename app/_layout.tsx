@@ -9,7 +9,6 @@ import {
   type NotificationTarget,
 } from '../lib/notifications';
 import { AuthProvider } from '../lib/auth';
-import { maybeRequestTracking } from '../lib/tracking';
 
 // Global JS error handler: in release builds a fatal error would otherwise
 // kill the app silently. Showing the message lets us diagnose from a
@@ -55,9 +54,6 @@ export default function RootLayout() {
   // upkeep, auth-driven navigation — is owned by AuthProvider (lib/auth).
   useEffect(() => {
     setupForegroundPresentation();
-    // ATT prompt on first launch (Motivation pattern) — the app has no
-    // ads and no third-party trackers; the prompt still fires once.
-    void maybeRequestTracking();
 
     const go = (target: NotificationTarget) => {
       try {

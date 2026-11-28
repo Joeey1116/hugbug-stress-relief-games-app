@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { Screen } from '../components/Screen';
 import { HugbugMark } from '../components/HugbugMark';
 import { GlassCard } from '../components/GlassCard';
-import { maybeRequestTracking } from '../lib/tracking';
 
 /**
  * Consent-first onboarding (Motivation pattern): the player is told
@@ -21,13 +20,6 @@ const STEPS = [
 
 export default function Onboarding() {
   const [page, setPage] = useState(0);
-
-  // ATT once, after the player has seen what the app is (page 2+).
-  useEffect(() => {
-    if (page >= 1) {
-      void maybeRequestTracking();
-    }
-  }, [page]);
 
   return (
     <Screen>
