@@ -749,5 +749,273 @@ using CallbackId = std::uint64_t;
       ['AnimationMutation{tag, shadowNodeFamily,',
        'getAnimationBackend()->start(',
        'stop(animationBackendCallbackId_)'])
+
+    # Adapt react-native-reanimated 4.8.0's PropValueProcessor.cpp
+    # to the fork's older LinearGradient shape. Reanimated 4.8
+    # targets RN 0.86, where
+    #   using GradientDirection =
+    #     std::variant<Float, GradientKeyword>;
+    # and LinearGradient::direction IS that variant, so
+    # PropValueProcessor::linearGradientPreprocessing reads it
+    # with std::holds_alternative<Float>(direction) /
+    # std::get<Float>(direction) / std::get<GradientKeyword>(
+    # direction). The react-native-macos 0.83 fork's
+    # react/renderer/graphics/LinearGradient.h predates the
+    # variant form:
+    #   struct GradientDirection {
+    #     GradientDirectionType type;   // Angle | Keyword
+    #     std::variant<Float, GradientKeyword> value; };
+    # so the same expressions have no matching std:: function —
+    # exactly the wall SimDeck's Mac run #5 died on in this file.
+    # The fork's own conversions
+    # (components/view/BackgroundImagePropsConversions.cpp) keep
+    # the struct's two members in sync — type == Angle exactly
+    # when value holds a Float, Keyword exactly when it holds a
+    # GradientKeyword — so branching on .type and reading .value
+    # is behavior-identical, in the fork's own idiom. Everything
+    # else in this file was checked against the fork and is
+    # shape-identical: BackgroundImage.h and BoxShadow.h are
+    # byte-identical to RN 0.86's, RadialGradient's fields (incl.
+    # size.value's variant) match, and the ColorStop / ValueUnit
+    # diffs are constexpr/operator== cosmetics only. A tree-wide
+    # grep found no other facebook::react variant use of the
+    # gradient types (CSS/InterpolatorRegistry.cpp's hits are
+    # string literals; the remaining std::holds_alternative /
+    # std::get sites operate on reanimated's own CSS variant
+    # types, not facebook::react ones). Same fail-loud anchor
+    # mechanism as the AnimationBackend patch above; scoped to
+    # this macOS Podfile's post_install only.
+    reanimated_anchor_patch.call(
+      File.join(reanimated_native_dir, 'NativeModules',
+                'PropValueProcessor.cpp'),
+      [
+        [<<-'CPP'.chomp, <<-'CPP'.chomp],
+  if (std::holds_alternative<Float>(linearGradient.direction)) {
+    direction.setProperty(rt, "type", "angle");
+    direction.setProperty(rt, "value", static_cast<double>(std::get<Float>(linearGradient.direction)));
+        CPP
+  // HUGBUG MACOS FORK COMPAT: the fork's GradientDirection is a
+  // struct { GradientDirectionType type; std::variant<Float,
+  // GradientKeyword> value; }, not the bare variant upstream RN
+  // uses; branch on .type and read the variant through .value
+  // (the fork's conversions keep the two in sync).
+  if (linearGradient.direction.type == GradientDirectionType::Angle) {
+    direction.setProperty(rt, "type", "angle");
+    direction.setProperty(rt, "value", static_cast<double>(std::get<Float>(linearGradient.direction.value)));
+        CPP
+        ['    switch (std::get<GradientKeyword>(linearGradient.direction)) {',
+         '    switch (std::get<GradientKeyword>(linearGradient.direction.value)) {']
+      ],
+      ['holds_alternative<Float>(linearGradient.direction)',
+       'get<Float>(linearGradient.direction)',
+       'get<GradientKeyword>(linearGradient.direction)'])
+
+    # Complete the built React-FabricComponents framework's
+    # textinput headers. Mac run #6 (head da1eb4e) got further
+    # than any run before it — pod install clean, the symlink
+    # above and the AnimationBackend adaptation both proven in
+    # the log — and died ~21 minutes into the archive on ONE
+    # error: the fork's iostextinput primitives.h, compiled from
+    # inside the BUILT React-FabricComponents.framework, does
+    #   #include <react/renderer/components/textinput/basePrimitives.h>
+    # (its line 10) and clang reported the header "not found in
+    # framework 'react' (loaded from .../React-FabricComponents
+    # .framework)". The mechanism: consumers such as
+    # React-RCTFabric are given search paths INTO the built
+    # framework by the fork's add_dependency machinery
+    # (create_header_search_path_for_frameworks appends paths
+    # like ".../React_FabricComponents.framework/Headers/react/
+    # renderer/components/textinput/platform/ios"), so
+    # RCTConversions.h's <react/renderer/components/
+    # iostextinput/primitives.h> resolves to the framework's own
+    # copy of primitives.h — and a header loaded from a framework
+    # resolves its nested <react/...> includes against that same
+    # framework's Headers tree, where neither the
+    # Pods/Headers/Public symlink above nor the project-level
+    # HEADER_SEARCH_PATHS appends are consulted. The framework
+    # copy is therefore the only layout that matters for this
+    # include family, and in the run #6 product
+    # react/renderer/components/textinput/basePrimitives.h was
+    # not reachable inside it.
+    #
+    # Why it should have been there, and why this block does not
+    # rely on it: React-FabricComponents' root spec sets
+    # header_mappings_dir "./" (resolve_use_frameworks), which
+    # subspec consumers inherit; CocoaPods (pod_target_installer
+    # .rb, add_header) routes such a framework pod's public
+    # headers through per-directory PBXCopyFilesBuildPhases
+    # named "Copy <sub_dir> Public Headers" with dst_path
+    # "$(PUBLIC_HEADERS_FOLDER_PATH)/<sub_dir>", where sub_dir
+    # is the header's path relative to ReactCommon — for
+    # basePrimitives.h, react/renderer/components/textinput.
+    # The six top-level textinput headers are the exposed
+    # family: they are declared in TWO subspecs (textinput,
+    # header_dir react/renderer/components/textinput, and
+    # iostextinput, header_dir react/renderer/components/
+    # iostextinput, whose source glob also covers the top-level
+    # textinput directory), and the framework's iostextinput
+    # headers include them by their textinput path —
+    # primitives.h -> basePrimitives.h, TextInputProps.h ->
+    # BaseTextInputProps.h, TextInputShadowNode.h ->
+    # BaseTextInputShadowNode.h / TextInputEventEmitter.h /
+    # TextInputState.h, and baseConversions.h /
+    # BaseTextInputProps.h -> basePrimitives.h again. Every
+    # other React-FabricComponents subspec's headers sit in
+    # exactly one subspec whose mapped directory equals the
+    # path they are included by, so this family is the whole
+    # gap. Rather than depend on which accessor's routing wins
+    # in the generated project, this block guarantees the
+    # outcome at the target level, in two layers:
+    #   1. It finds (or creates, with CocoaPods' own name,
+    #      dst_path and products-directory spec, placed just
+    #      before the Sources phase exactly as CocoaPods places
+    #      its phases) the "Copy react/renderer/components/
+    #      textinput Public Headers" phase on the
+    #      React-FabricComponents target and adds every
+    #      top-level textinput header's existing file reference
+    #      to it, verifying membership per header.
+    #   2. It adds a small shell-script phase (same slot, after
+    #      the copy phases) that copies the same headers from
+    #      the source tree into the built framework product's
+    #      Headers/react/renderer/components/textinput/ at
+    #      build time and fails the build if the product's
+    #      Headers directory cannot be located — so the bytes
+    #      are in the .framework before any consumer compiles
+    #      and before archive staging wraps the product,
+    #      whatever the generated phases did.
+    # The 26b0af1 Public-headers symlink stays: it demonstrably
+    # carried run #6 past run #5's failure point for the
+    # targets that resolve through the sandbox. Both layers
+    # raise here, at pod install, if the generated project is
+    # not shaped as expected. Scoped to this macOS Podfile's
+    # post_install only; iOS (static, sandbox-headers layout)
+    # is untouched.
+    fabric_components_target = installer.pods_project.targets.find do |t|
+      t.name == 'React-FabricComponents'
+    end
+    if fabric_components_target.nil?
+      raise 'React-FabricComponents textinput header completion: ' \
+            'target not found in the generated Pods project — ' \
+            're-check the Mac patch in macos/Podfile.'
+    end
+
+    textinput_source_dir = File.expand_path(
+      '../node_modules/react-native-macos/ReactCommon/react/renderer/components/textinput',
+      installer.config.installation_root)
+    textinput_header_names = Dir.glob(
+      File.join(textinput_source_dir, '*.h')
+    ).map { |path| File.basename(path) }.sort
+    if textinput_header_names.empty? ||
+       !textinput_header_names.include?('basePrimitives.h')
+      raise 'React-FabricComponents textinput header completion: ' \
+            "expected the fork's textinput headers (incl. " \
+            "basePrimitives.h) under #{textinput_source_dir}, " \
+            "found #{textinput_header_names.inspect} — re-check " \
+            'the Mac patch in macos/Podfile.'
+    end
+
+    # Layer 1: complete CocoaPods' own per-directory copy phase.
+    textinput_subdir = 'react/renderer/components/textinput'
+    textinput_copy_phase_name =
+      "Copy #{textinput_subdir} Public Headers"
+    textinput_copy_dst =
+      "$(PUBLIC_HEADERS_FOLDER_PATH)/#{textinput_subdir}"
+    textinput_copy_phase =
+      fabric_components_target.copy_files_build_phases.find do |bp|
+        bp.name == textinput_copy_phase_name
+      end
+    if textinput_copy_phase.nil?
+      textinput_copy_phase =
+        fabric_components_target.new_copy_files_build_phase(
+          textinput_copy_phase_name)
+      sources_phase_index =
+        fabric_components_target.build_phases.index do |bp|
+          bp.is_a?(Xcodeproj::Project::Object::PBXSourcesBuildPhase)
+        end
+      if !sources_phase_index.nil? && sources_phase_index > 0
+        fabric_components_target.build_phases.move(
+          textinput_copy_phase, sources_phase_index - 1)
+      end
+    end
+    textinput_copy_phase.symbol_dst_subfolder_spec =
+      :products_directory
+    textinput_copy_phase.dst_path = textinput_copy_dst
+
+    textinput_header_names.each do |header_name|
+      header_path = File.join(textinput_source_dir, header_name)
+      header_ref = installer.pods_project.files.find do |file|
+        file.real_path.cleanpath.to_s ==
+          Pathname.new(header_path).cleanpath.to_s
+      end
+      if header_ref.nil?
+        raise 'React-FabricComponents textinput header ' \
+              "completion: no file reference in the Pods project " \
+              "for #{header_path} — re-check the Mac patch in " \
+              'macos/Podfile.'
+      end
+
+      textinput_copy_phase.add_file_reference(header_ref, true)
+      unless textinput_copy_phase.files.any? do |build_file|
+               build_file.file_ref == header_ref
+             end
+        raise 'React-FabricComponents textinput header ' \
+              "completion: #{header_name} is not in the " \
+              "\"#{textinput_copy_phase_name}\" phase after " \
+              'adding it — re-check the Mac patch in macos/Podfile.'
+      end
+    end
+
+    # Layer 2: build-time copy into the built framework product.
+    textinput_script_phase_name =
+      'Hugbug Mac: complete React-FabricComponents textinput headers'
+    unless fabric_components_target.shell_script_build_phases.any? do |bp|
+             bp.name == textinput_script_phase_name
+           end
+      textinput_script_phase =
+        fabric_components_target.new_shell_script_build_phase(
+          textinput_script_phase_name)
+      textinput_script_phase.shell_script = <<~'SH'
+        set -e
+        SRC_DIR="$PODS_TARGET_SRCROOT/ReactCommon/react/renderer/components/textinput"
+        DEST_ROOT=""
+        for candidate in \
+          "$TARGET_BUILD_DIR/$PUBLIC_HEADERS_FOLDER_PATH" \
+          "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A/Headers" \
+          "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Headers"; do
+          if [ -d "$candidate" ]; then
+            DEST_ROOT="$candidate"
+            break
+          fi
+        done
+        if [ -z "$DEST_ROOT" ]; then
+          if [ -d "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A" ]; then
+            DEST_ROOT="$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME/Versions/A/Headers"
+            mkdir -p "$DEST_ROOT"
+          else
+            echo "error: Hugbug Mac patch: cannot locate the built React-FabricComponents framework's Headers directory under $TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" >&2
+            exit 1
+          fi
+        fi
+        DEST="$DEST_ROOT/react/renderer/components/textinput"
+        mkdir -p "$DEST"
+        cp -f "$SRC_DIR"/*.h "$DEST/"
+        test -f "$DEST/basePrimitives.h"
+      SH
+      sources_phase_index =
+        fabric_components_target.build_phases.index do |bp|
+          bp.is_a?(Xcodeproj::Project::Object::PBXSourcesBuildPhase)
+        end
+      unless sources_phase_index.nil?
+        fabric_components_target.build_phases.move(
+          textinput_script_phase, sources_phase_index)
+      end
+    end
+    unless fabric_components_target.shell_script_build_phases.any? do |bp|
+             bp.name == textinput_script_phase_name
+           end
+      raise 'React-FabricComponents textinput header completion: ' \
+            'the build-time copy script phase is missing after ' \
+            'adding it — re-check the Mac patch in macos/Podfile.'
+    end
   end
 end
