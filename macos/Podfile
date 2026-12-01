@@ -31,7 +31,7 @@ require File.join(File.dirname(`node --print "require.resolve('expo/package.json
 prepare_react_native_project!
 
 target 'hugbug-games-macOS' do
-  platform :macos, '12.0'
+  platform :macos, '14.0'
 
   # Dynamic frameworks — REQUIRED by react-native-firebase on this
   # target. RNFBApp / RNFBAuth / RNFBCrashlytics resolve
