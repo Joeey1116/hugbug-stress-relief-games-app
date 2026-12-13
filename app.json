@@ -10,7 +10,7 @@
       ],
       "package": "com.beatrackfaminc.hugbug",
       "permissions": [],
-      "versionCode": 2000,
+      "versionCode": 6000,
       "googleServicesFile": "./google-services.json"
     },
     "extra": {
@@ -20,7 +20,7 @@
     },
     "icon": "./assets/icon.png",
     "ios": {
-      "buildNumber": "2000",
+      "buildNumber": "6000",
       "bundleIdentifier": "com.beatrackfaminc.hugbug",
       "deploymentTarget": "16.4",
       "entitlements": {
@@ -72,7 +72,7 @@
         }
       ],
       "./plugins/with-kotlin-gradle-plugin-version",
-  "./plugins/with-firebase-auth-version",
+      "./plugins/with-firebase-auth-version",
       "./plugins/with-privacy-manifest",
       "./plugins/with-app-clip",
       [
@@ -102,7 +102,7 @@
     "scheme": "hugbug",
     "slug": "hugbug-games",
     "userInterfaceStyle": "dark",
-    "version": "2.0.0",
+    "version": "6.0.0",
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png"
